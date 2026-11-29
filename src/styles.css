@@ -498,6 +498,18 @@ button.icon:hover:not(:disabled) {
   flex-direction: column;
   gap: 6px;
 }
+.hidden-list {
+  margin-top: 16px;
+  padding-top: 10px;
+  border-top: 1px solid var(--line);
+}
+.hidden-list h3 {
+  margin: 0 0 6px;
+  font-size: 12px;
+  color: var(--text-2);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
 .turn-buttons {
   display: grid;
   grid-template-columns: auto 1fr;

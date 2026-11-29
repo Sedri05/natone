@@ -28,10 +28,16 @@ export function applyPatches<T extends Combatant>(list: readonly T[], patches: P
   return list.map((c) => (patches[c.id] ? { ...c, ...patches[c.id] } : c));
 }
 
+/** Hidden combatants without initiative do not enter combat. Hidden combatants that have initiative remain eligible. */
+export function combatParticipants(list: readonly Combatant[]): Combatant[] {
+  return list.filter((c) => c.visible || c.initiative !== null);
+}
+
 /** d20 + bonus for every combatant, or only for those without a value. */
 export function rollPatches(list: readonly Combatant[], rng: Rng, onlyMissing: boolean): Patches {
   const patches: Patches = {};
   for (const c of list) {
+    if (!c.visible) continue;
     if (onlyMissing && c.initiative !== null) continue;
     patches[c.id] = { initiative: rng(20) + c.bonus };
   }
@@ -56,9 +62,11 @@ export function feedRng(values: readonly number[], fallback: Rng): Rng {
 
 /** Starts round 1. With automatic reroll, combatants without a value are rolled first. */
 export function startCombat(list: readonly Combatant[], settings: Settings, rng: Rng): Step {
+  const participants = combatParticipants(list);
+  if (participants.length === 0) return { combat: { ...DEFAULT_COMBAT }, patches: {} };
   const auto = settings.mode === "reroll" && settings.rerollAuto;
   const patches = auto ? rollPatches(list, rng, true) : {};
-  const first = sortCombatants(applyPatches(list, patches))[0];
+  const first = sortCombatants(combatParticipants(applyPatches(list, patches)))[0];
   return { combat: { round: 1, activeId: first?.id ?? null }, patches };
 }
 
@@ -69,9 +77,10 @@ export function nextTurn(
   rng: Rng,
 ): Step {
   if (list.length === 0) return { combat, patches: {} };
+  if (combatParticipants(list).length === 0) return { combat: { round: 0, activeId: null }, patches: {} };
   if (combat.round === 0) return startCombat(list, settings, rng);
 
-  const sorted = sortCombatants(list);
+  const sorted = sortCombatants(combatParticipants(list));
   const index = sorted.findIndex((c) => c.id === combat.activeId);
   // No active turn: the round waits for manual values, or the active token left the tracker.
   if (index === -1) return { combat: { ...combat, activeId: sorted[0].id }, patches: {} };
@@ -89,7 +98,9 @@ export function nextTurn(
     return { combat: { round, activeId: first.id }, patches };
   }
   const patches: Patches = {};
-  for (const c of list) patches[c.id] = { initiative: null };
+  for (const c of combatParticipants(list)) {
+    if (c.visible) patches[c.id] = { initiative: null };
+  }
   return { combat: { round, activeId: null }, patches };
 }
 
@@ -100,7 +111,7 @@ export function previousTurn(
   settings: Settings,
 ): Combat {
   if (combat.round === 0) return combat;
-  const sorted = sortCombatants(list);
+  const sorted = sortCombatants(combatParticipants(list));
   const index = sorted.findIndex((c) => c.id === combat.activeId);
   if (index > 0) return { ...combat, activeId: sorted[index - 1].id };
   if (index === 0 && settings.mode === "standard" && combat.round > 1) {

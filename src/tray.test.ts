@@ -66,14 +66,13 @@ describe("initiativeEntries", () => {
     expect(initiativeEntries(me, list, { a: { initiative: null }, b: { bonus: 2 } })).toEqual([]);
   });
 
-  it("covers every combatant of an automatic reroll, hidden ones as hidden lines", () => {
+  it("rolls visible combatants of an automatic reroll and skips hidden ones", () => {
     const settings: Settings = { mode: "reroll", rerollAuto: true, playersEditOwn: false, showMarker: true };
     const table = [combatant("a", { initiative: 5 }), combatant("b", { initiative: 3, visible: false })];
     const step = nextTurn(table, { round: 1, activeId: "b" }, settings, feedRng([12, 7], () => 1));
     const entries = initiativeEntries(me, table, step.patches);
     expect(entries.map((e) => [e.total, e.hidden])).toEqual([
       [12, false],
-      [7, true],
     ]);
   });
 });

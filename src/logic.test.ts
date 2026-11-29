@@ -14,14 +14,14 @@ import {
 } from "./logic";
 import type { Combatant, Settings } from "./types";
 
-const c = (id: string, initiative: number | null, bonus = 0, ownerId = "gm"): Combatant => ({
+const c = (id: string, initiative: number | null, bonus = 0, ownerId = "gm", visible = true): Combatant => ({
   id,
   name: id,
   initiative,
   bonus,
   ownerId,
   profileId: null,
-  visible: true,
+  visible,
 });
 
 const standard: Settings = { mode: "standard", rerollAuto: true, playersEditOwn: false, showMarker: true };
@@ -52,6 +52,22 @@ describe("nextTurn", () => {
     const fresh = [c("a", null, 2), c("b", 12, 0)];
     const step = nextTurn(fresh, { round: 0, activeId: null }, rerollAuto, () => 15);
     expect(step).toEqual({ combat: { round: 1, activeId: "a" }, patches: { a: { initiative: 17 } } });
+  });
+
+  it("skips hidden combatants with no initiative and does not roll them", () => {
+    const list = [c("hidden", null, 5, "gm", false), c("visible", 12, 0)];
+    expect(nextTurn(list, { round: 0, activeId: null }, rerollAuto, never)).toEqual({
+      combat: { round: 1, activeId: "visible" },
+      patches: {},
+    });
+  });
+
+  it("lets a hidden combatant with initiative take a turn", () => {
+    const list = [c("hidden", 20, 0, "gm", false), c("visible", 10, 0)];
+    expect(nextTurn(list, { round: 1, activeId: "hidden" }, standard, never).combat).toEqual({
+      round: 1,
+      activeId: "visible",
+    });
   });
 
   it("advances inside the round", () => {
@@ -124,6 +140,10 @@ describe("rolls and combat end", () => {
   it("rollPatches can skip combatants that already have a value", () => {
     const list = [c("a", 15, 1), c("b", null, 4)];
     expect(rollPatches(list, () => 10, true)).toEqual({ b: { initiative: 14 } });
+  });
+  it("does not roll hidden combatants", () => {
+    const list = [c("visible", null, 2), c("hidden", null, 4, "gm", false)];
+    expect(rollPatches(list, () => 10, true)).toEqual({ visible: { initiative: 12 } });
   });
   it("endCombat clears initiative and keeps the bonus", () => {
     const list = [c("a", 15, 3)];

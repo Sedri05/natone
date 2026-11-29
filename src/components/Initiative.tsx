@@ -8,6 +8,7 @@ import {
   INITIATIVE_RANGE,
   canEdit,
   countRolls,
+  combatParticipants,
   endCombat,
   feedRng,
   nextTurn,
@@ -37,13 +38,14 @@ export function Initiative({ backend, state, throwDice, rolling, onOpenProfile }
   const [showSettings, setShowSettings] = useState(false);
   const [openRow, setOpenRow] = useState<string | null>(null);
 
-  // Players do not see hidden tokens. Turn order for the GM uses every combatant.
-  const list = sortCombatants(isGM ? combatants : combatants.filter((c) => c.visible));
-  const order = sortCombatants(combatants);
+  // Players do not see hidden tokens. GMs keep them in a separate list below the turn controls.
+  const visibleList = sortCombatants(combatants.filter((c) => c.visible));
+  const hiddenList = isGM ? sortCombatants(combatants.filter((c) => !c.visible)) : [];
+  const order = sortCombatants(combatParticipants(combatants));
   const activeIndex = order.findIndex((c) => c.id === combat.activeId);
   const running = combat.round > 0;
   const waiting = running && activeIndex === -1;
-  const missing = combatants.filter((c) => c.initiative === null).length;
+  const missing = combatants.filter((c) => c.visible && c.initiative === null).length;
   const isLastTurn = running && activeIndex === order.length - 1;
 
   const apply = async (step: Step) => {
@@ -86,11 +88,124 @@ export function Initiative({ backend, state, throwDice, rolling, onOpenProfile }
     logRolls(combatants, patches);
   };
   const rollFor = async (c: Combatant) => {
-    if (rolling) return;
+    if (rolling || !c.visible) return;
     const [face] = await throwD20s(throwDice, 1);
     const patches: Patches = { [c.id]: { initiative: face + c.bonus } };
     await backend.patchCombatants(patches);
     logRolls([c], patches);
+  };
+
+  const renderCombatant = (c: Combatant) => {
+    const editable = canEdit(me, settings, c);
+    const owner = players.find((p) => p.id === c.ownerId);
+    const active = c.id === combat.activeId;
+    return (
+      <li key={c.id} class={`${active ? "active" : ""} ${c.visible ? "" : "dim"}`}>
+        <div class="row">
+          <span class="avatar" aria-hidden="true">
+            {c.image ? <img src={c.image} alt="" /> : c.name.slice(0, 1).toUpperCase()}
+          </span>
+          <span class="who">
+            <span class="name">{c.name}</span>
+            <span class="owner">
+              {active && <b>{t("init.acting")} · </b>}
+              {c.ownerId === me.id ? t("init.yours") : (owner?.name ?? t("init.noPlayer"))}
+              {!c.visible && ` · ${t("init.hidden")}`}
+              {isGM && c.profileId && ` · ${t("init.hasSheet")}`}
+            </span>
+          </span>
+          {editable ? (
+            <NumField
+              label={t("init.bonusOf", { name: c.name })}
+              value={c.bonus}
+              signed
+              min={BONUS_RANGE.min}
+              max={BONUS_RANGE.max}
+              onCommit={(bonus) => backend.patchCombatants({ [c.id]: { bonus: bonus ?? 0 } })}
+            />
+          ) : (
+            <span class="col-num muted">{formatBonus(c.bonus)}</span>
+          )}
+          {editable ? (
+            <NumField
+              label={t("init.initiativeOf", { name: c.name })}
+              value={c.initiative}
+              allowEmpty
+              placeholder="–"
+              min={INITIATIVE_RANGE.min}
+              max={INITIATIVE_RANGE.max}
+              onCommit={(initiative) => backend.patchCombatants({ [c.id]: { initiative } })}
+            />
+          ) : (
+            <span class="col-num value">{c.initiative ?? "–"}</span>
+          )}
+          <span class="row-actions">
+            {editable && c.visible && (
+              <button
+                type="button"
+                class="icon"
+                title={t("init.rollD20", { bonus: formatBonus(c.bonus) })}
+                aria-label={t("init.rollFor", { name: c.name })}
+                disabled={rolling}
+                onClick={() => rollFor(c)}
+              >
+                <D20Icon />
+              </button>
+            )}
+            {isGM && (
+              <button
+                type="button"
+                class={`icon ${openRow === c.id ? "on" : ""}`}
+                aria-label={t("init.optionsOf", { name: c.name })}
+                aria-expanded={openRow === c.id}
+                onClick={() => setOpenRow(openRow === c.id ? null : c.id)}
+              >
+                ⋯
+              </button>
+            )}
+          </span>
+        </div>
+        {isGM && openRow === c.id && (
+          <div class="row-detail">
+            <label>
+              {t("init.player")}
+              <select
+                value={c.ownerId}
+                onChange={(e) => backend.patchCombatants({ [c.id]: { ownerId: e.currentTarget.value } })}
+              >
+                {!owner && <option value={c.ownerId}>{t("init.noPlayer")}</option>}
+                {players.map((p) => (
+                  <option key={p.id} value={p.id}>
+                    {p.name}
+                    {p.role === "GM" ? " (GM)" : ""}
+                  </option>
+                ))}
+              </select>
+            </label>
+            {c.profileId && (
+              <button type="button" onClick={() => onOpenProfile(c.profileId!)}>
+                {t("init.viewSheet")}
+              </button>
+            )}
+            {running && !active && (
+              <button type="button" onClick={() => backend.setCombat({ ...combat, activeId: c.id })}>
+                {t("init.giveTurn")}
+              </button>
+            )}
+            <button
+              type="button"
+              class="danger"
+              onClick={() => {
+                setOpenRow(null);
+                void backend.removeCombatants([c.id]);
+              }}
+            >
+              {t("common.remove")}
+            </button>
+          </div>
+        )}
+      </li>
+    );
   };
 
   const primaryLabel = !running
@@ -134,9 +249,11 @@ export function Initiative({ backend, state, throwDice, rolling, onOpenProfile }
         </p>
       )}
 
-      {list.length === 0 ? (
+      {visibleList.length === 0 ? (
         <p class="empty">
-          {t("init.emptyBefore")} <em>{t("menu.add")}</em>.
+          {hiddenList.length === 0
+            ? <>{t("init.emptyBefore")} <em>{t("menu.add")}</em>.</>
+            : t("init.noVisible")}
         </p>
       ) : (
         <>
@@ -148,118 +265,7 @@ export function Initiative({ backend, state, throwDice, rolling, onOpenProfile }
             <span />
           </div>
           <ul class="rows">
-            {list.map((c) => {
-              const editable = canEdit(me, settings, c);
-              const owner = players.find((p) => p.id === c.ownerId);
-              const active = c.id === combat.activeId;
-              return (
-                <li key={c.id} class={`${active ? "active" : ""} ${c.visible ? "" : "dim"}`}>
-                  <div class="row">
-                    <span class="avatar" aria-hidden="true">
-                      {c.image ? <img src={c.image} alt="" /> : c.name.slice(0, 1).toUpperCase()}
-                    </span>
-                    <span class="who">
-                      <span class="name">{c.name}</span>
-                      <span class="owner">
-                        {active && <b>{t("init.acting")} · </b>}
-                        {c.ownerId === me.id ? t("init.yours") : (owner?.name ?? t("init.noPlayer"))}
-                        {!c.visible && ` · ${t("init.hidden")}`}
-                        {isGM && c.profileId && ` · ${t("init.hasSheet")}`}
-                      </span>
-                    </span>
-                    {editable ? (
-                      <NumField
-                        label={t("init.bonusOf", { name: c.name })}
-                        value={c.bonus}
-                        signed
-                        min={BONUS_RANGE.min}
-                        max={BONUS_RANGE.max}
-                        onCommit={(bonus) => backend.patchCombatants({ [c.id]: { bonus: bonus ?? 0 } })}
-                      />
-                    ) : (
-                      <span class="col-num muted">{formatBonus(c.bonus)}</span>
-                    )}
-                    {editable ? (
-                      <NumField
-                        label={t("init.initiativeOf", { name: c.name })}
-                        value={c.initiative}
-                        allowEmpty
-                        placeholder="–"
-                        min={INITIATIVE_RANGE.min}
-                        max={INITIATIVE_RANGE.max}
-                        onCommit={(initiative) => backend.patchCombatants({ [c.id]: { initiative } })}
-                      />
-                    ) : (
-                      <span class="col-num value">{c.initiative ?? "–"}</span>
-                    )}
-                    <span class="row-actions">
-                      {editable && (
-                        <button
-                          type="button"
-                          class="icon"
-                          title={t("init.rollD20", { bonus: formatBonus(c.bonus) })}
-                          aria-label={t("init.rollFor", { name: c.name })}
-                          disabled={rolling}
-                          onClick={() => rollFor(c)}
-                        >
-                          <D20Icon />
-                        </button>
-                      )}
-                      {isGM && (
-                        <button
-                          type="button"
-                          class={`icon ${openRow === c.id ? "on" : ""}`}
-                          aria-label={t("init.optionsOf", { name: c.name })}
-                          aria-expanded={openRow === c.id}
-                          onClick={() => setOpenRow(openRow === c.id ? null : c.id)}
-                        >
-                          ⋯
-                        </button>
-                      )}
-                    </span>
-                  </div>
-                  {isGM && openRow === c.id && (
-                    <div class="row-detail">
-                      <label>
-                        {t("init.player")}
-                        <select
-                          value={c.ownerId}
-                          onChange={(e) => backend.patchCombatants({ [c.id]: { ownerId: e.currentTarget.value } })}
-                        >
-                          {!owner && <option value={c.ownerId}>{t("init.noPlayer")}</option>}
-                          {players.map((p) => (
-                            <option key={p.id} value={p.id}>
-                              {p.name}
-                              {p.role === "GM" ? " (GM)" : ""}
-                            </option>
-                          ))}
-                        </select>
-                      </label>
-                      {c.profileId && (
-                        <button type="button" onClick={() => onOpenProfile(c.profileId!)}>
-                          {t("init.viewSheet")}
-                        </button>
-                      )}
-                      {running && !active && (
-                        <button type="button" onClick={() => backend.setCombat({ ...combat, activeId: c.id })}>
-                          {t("init.giveTurn")}
-                        </button>
-                      )}
-                      <button
-                        type="button"
-                        class="danger"
-                        onClick={() => {
-                          setOpenRow(null);
-                          void backend.removeCombatants([c.id]);
-                        }}
-                      >
-                        {t("common.remove")}
-                      </button>
-                    </div>
-                  )}
-                </li>
-              );
-            })}
+            {visibleList.map(renderCombatant)}
           </ul>
         </>
       )}
@@ -303,6 +309,13 @@ export function Initiative({ backend, state, throwDice, rolling, onOpenProfile }
             )}
           </div>
         </div>
+      )}
+
+      {isGM && hiddenList.length > 0 && (
+        <section class="hidden-list" aria-label={t("init.hiddenList")}>
+          <h3>{t("init.hiddenList")}</h3>
+          <ul class="rows">{hiddenList.map(renderCombatant)}</ul>
+        </section>
       )}
 
       {!isGM && (
