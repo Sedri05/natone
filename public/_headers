@@ -1,0 +1,3 @@
+# Owlbear Rodeo loads the manifest and extension from another origin.
+/*
+  Access-Control-Allow-Origin: *

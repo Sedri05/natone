@@ -36,7 +36,7 @@ jobs:
       - name: Lay out the files as they are served
         run: |
           mkdir -p site/natone
-          cp deploy/_headers site/_headers
+          cp dist/_headers site/_headers
           cp -r dist/. site/natone/
       - name: Create the Pages project on the first run
         run: |
